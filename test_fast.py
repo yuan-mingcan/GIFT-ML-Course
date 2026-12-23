@@ -46,7 +46,7 @@ class FastTests(unittest.TestCase):
             def generate(proc,model,frames,keys,prompt):
                 return [("A","A")]*len(keys)
             with patch.dict("sys.modules",modules), patch.dict("os.environ",GIFT_ROOT=tmp), \
-                 patch("sys.argv",["test","--k","8","16"]), patch("builtins.print"), \
+                 patch("sys.argv",["test","--fast","--batch-size","4","--k","8","16"]), patch("builtins.print"), \
                  patch("shutil.disk_usage",return_value=MagicMock(free=100*1024**3)), \
                  patch.object(ve,"samples",return_value=[(Path("a"),rows[:3]),(Path("b"),rows[3:])]), \
                  patch.object(ve,"model_source",return_value="mock") as source, \
@@ -58,6 +58,26 @@ class FastTests(unittest.TestCase):
                 self.assertEqual([source.call_count,decode.call_count,images.call_count,
                                   queries.call_count,batches.call_count],[2,2,2,6,12])
                 for k in (8,16):
-                    out=Path(tmp)/"pilot"/str(k)
+                    out=Path(tmp)/"pilot"/"fast-v1-b4"/str(k)
                     self.assertEqual(json.loads((out/"summary.json").read_text())["short"]["n"],6)
                     self.assertEqual(json.loads((out/"0.json").read_text())["generation_calls"],1)
+
+    def test_serial_independent(self):
+        ids = dict.fromkeys(ve.METHODS, [1,2])
+        predict = MagicMock(return_value=[("A","A")])
+        ve.serial_answers(ids,predict)
+        self.assertEqual(predict.call_count, 4)
+        predict.side_effect = [[("A","A")],[("B","B")]]
+        with self.assertRaises(RuntimeError):
+            ve.serial_answers(ids,predict)
+
+    def test_reference_features(self):
+        torch = MagicMock()
+        torch.cat.side_effect = np.concatenate
+        scorer = MagicMock(side_effect=lambda frames,q:(np.array(frames),q,None))
+        with patch.dict("sys.modules", {"torch":torch}):
+            for q in ["a","b"]:
+                x,t = ve.reference_features(scorer,list(range(128)),q)
+                np.testing.assert_array_equal(x,np.arange(128))
+                self.assertEqual(t,q)
+        self.assertEqual(scorer.call_count,16)

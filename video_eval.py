@@ -217,6 +217,32 @@ def answer_unique(ids, batch, predict, oom, clear):
     return {m:outputs[tuple(ids[m])] for m in METHODS}, batch, calls
 
 
+def reference_features(scorer, frames, prompt):
+    """Use the upstream joint image/text forward for every chunk of every question."""
+    import torch
+    if len(frames) != 128:
+        raise ValueError("Expected 128 candidate frames")
+    parts = []
+    for i in range(0, 128, 16):
+        pooled, text, hidden = scorer(frames[i:i+16], prompt)
+        parts.append(pooled)
+        del hidden
+    return torch.cat(parts), text
+
+
+def serial_answers(ids, predict):
+    answers = {}
+    seen = {}
+    for method in METHODS:
+        key = tuple(ids[method])
+        item, = predict([key])
+        if key in seen and seen[key] != item[0]:
+            raise RuntimeError("Inconsistent answers for identical inputs. Check GPU determinism.")
+        answers[method] = item
+        seen[key] = item[0]
+    return answers
+
+
 def main():
     import torch
     from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
@@ -225,12 +251,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--k", type=int, nargs="+", choices=[4,8,16,32], default=[8])
-    parser.add_argument("--batch-size", type=int, choices=[1,2,3,4], default=4)
+    parser.add_argument("--batch-size", type=int, choices=[1,2,3,4], default=1)
+    parser.add_argument("--fast", action="store_true", help="experimental feature reuse and batching")
     parser.add_argument("--verify", action="store_true", help="check first new question against upstream")
     args = parser.parse_args()
     budgets = list(dict.fromkeys(args.k))
     root = Path(os.environ["GIFT_ROOT"])
-    runs = {k:root/("full" if args.full else "pilot")/str(k) for k in budgets}
+    if not args.fast and args.batch_size != 1:
+        parser.error("Batching requires --fast. For coursework use --full --k 8")
+    protocol = f"fast-v1-b{args.batch_size}" if args.fast else "serial-v1"
+    print("Evaluation protocol:",protocol)
+    runs = {k:root/("full" if args.full else "pilot")/protocol/str(k) for k in budgets}
     for run in runs.values():
         run.mkdir(parents=True,exist_ok=True)
     if shutil.disk_usage(root).free < 30*1024**3 and any(not (r/"summary.json").exists() for r in runs.values()):
@@ -243,7 +274,7 @@ def main():
     expected = 2700 if args.full else 6
     total = expected * len(budgets)
     cached = fresh = videos = calls = 0
-    verify = args.verify
+    verify = args.verify and args.fast
     start = None
     for path, rows in samples(root, args.full):
         frames = x = features = None
@@ -256,6 +287,8 @@ def main():
                     pending.append((k,dest))
                     continue
                 saved = json.loads(dest.read_text())
+                if saved.get("protocol") != protocol or saved.get("k") != k:
+                    raise RuntimeError(f"Checkpoint protocol mismatch: {dest}")
                 if (saved["qid"], saved["video"], saved["truth"]) != (qid,row["videoID"],row["answer"]) or set(saved["pred"]) != set(METHODS):
                     raise RuntimeError(f"Invalid checkpoint {dest}")
                 records[k].append(saved)
@@ -279,10 +312,15 @@ def main():
                 if frames is None:
                     print("Decoding", path.name)
                     frames = decode(path)
-                    x = encode_video(scorer, frames)
-                    features = x.float().cpu().numpy()
                     videos += 1
-                txt = encode_query(scorer, prompt)
+                if args.fast:
+                    if x is None:
+                        x = encode_video(scorer, frames)
+                        features = x.float().cpu().numpy()
+                    txt = encode_query(scorer, prompt)
+                else:
+                    x, txt = reference_features(scorer, frames, prompt)
+                    features = x.float().cpu().numpy()
                 if verify:
                     ref_x, ref_txt, _ = scorer(frames[:16],prompt)
                     torch.testing.assert_close(x[:16],ref_x)
@@ -300,8 +338,15 @@ def main():
                     def predict(keys):
                         return generate_batch(proc,model,frames,keys,prompt)
 
-                    answers,batch[k],n_calls = answer_unique(
-                        ids,batch[k],predict,torch.cuda.OutOfMemoryError,torch.cuda.empty_cache)
+                    for chosen in ids.values():
+                        if len(chosen)!=k or chosen!=sorted(set(chosen)) or min(chosen)<0 or max(chosen)>=128:
+                            raise ValueError(f"Invalid selection: {qid} {chosen}")
+                    if args.fast:
+                        answers,batch[k],n_calls = answer_unique(
+                            ids,batch[k],predict,torch.cuda.OutOfMemoryError,torch.cuda.empty_cache)
+                    else:
+                        answers = serial_answers(ids, predict)
+                        n_calls = len(METHODS)
                     if verify:
                         if n_calls < len(set(map(tuple,ids.values()))):
                             serial,_,_ = answer_unique(ids,1,predict,torch.cuda.OutOfMemoryError,torch.cuda.empty_cache)
@@ -309,7 +354,7 @@ def main():
                                 raise RuntimeError("Batch/serial answers differ. Retry with --batch-size 1")
                             print("Batch/serial answer check passed")
                         verify = False
-                    entry = dict(qid=qid,video=row["videoID"],duration=row["duration"],
+                    entry = dict(protocol=protocol,k=k,qid=qid,video=row["videoID"],duration=row["duration"],
                                  truth=row["answer"],indices=ids,
                                  pred={m:a[0] for m,a in answers.items()},
                                  raw={m:a[1] for m,a in answers.items()},
@@ -332,12 +377,15 @@ def main():
 def write_summary(records, expected, full, k, name, run, torch):
     if len({r["qid"] for r in records}) != expected:
         raise RuntimeError("Unexpected question count")
-    summary = {"n":len(records),"full":full,"frames":k,"model":name,
+    summary = {"protocol":run.parent.name,"n":len(records),"full":full,"frames":k,"model":name,
                "gpu":torch.cuda.get_device_name(),"torch":torch.__version__,
                "peak_allocated_GiB":round(torch.cuda.max_memory_allocated()/2**30,2),
                "accuracy_pct":{m:round(100*sum(r["pred"][m]==r["truth"] for r in records)/len(records),3)
                                for m in METHODS},
                "unparsed":{m:sum(r["pred"][m]=="?" for r in records) for m in METHODS}}
+    if all("indices" in r for r in records):
+        summary["gift_numpy_identical_frames"] = sum(r["indices"]["gift"]==r["indices"]["numpy"] for r in records)
+        summary["gift_numpy_identical_valid_answers"] = sum(r["pred"]["gift"]==r["pred"]["numpy"]!="?" for r in records)
     for duration in ("short","medium","long"):
         subset = [r for r in records if r.get("duration")==duration]
         if subset:

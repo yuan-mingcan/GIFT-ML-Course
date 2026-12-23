@@ -30,13 +30,13 @@ class PilotTest(unittest.TestCase):
         import json
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            out = root/"pilot"/"8"
+            out = root/"pilot"/"serial-v1"/"8"
             out.mkdir(parents=True)
             rows = []
             for i in range(6):
                 row = dict(question_id=str(i),videoID=str(i//3),answer="A")
                 rows.append(row)
-                entry = dict(qid=str(i),video=row["videoID"],truth="A",
+                entry = dict(protocol="serial-v1",k=8,qid=str(i),video=row["videoID"],truth="A",
                              pred={key:"A" for key in ve.METHODS})
                 (out/f"{i}.json").write_text(json.dumps(entry))
             torch = MagicMock()
