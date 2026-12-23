@@ -22,7 +22,23 @@ PY
 envdir="$GIFT_ROOT/venv312"
 if [[ ! -x "$envdir/bin/python" ]]; then python -m venv --system-site-packages "$envdir"; fi
 source "$envdir/bin/activate"
-python -m pip install --disable-pip-version-check 'transformers==4.51.3' 'huggingface-hub>=0.30.2,<1' 'accelerate>=1.6,<2' 'sentencepiece>=0.2' 'pyarrow>=16' 'av>=14' 'protobuf>=4' 'numpy>=1.26,<2.3'
+# Keep AutoDL's global pip configuration untouched. Try one HTTPS index at a time.
+deps=('transformers==4.51.3' 'huggingface-hub>=0.30.2,<1' 'accelerate>=1.6,<2' 'sentencepiece>=0.2' 'pyarrow>=16' 'av>=14' 'protobuf>=4' 'numpy>=1.26,<2.3')
+install_deps() (
+    export PIP_CONFIG_FILE=/dev/null
+    unset PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_NO_INDEX PIP_TRUSTED_HOST PIP_FIND_LINKS
+    for index in https://pypi.org/simple https://pypi.tuna.tsinghua.edu.cn/simple https://mirrors.aliyun.com/pypi/simple; do
+        echo "Installing dependencies from $index"
+        if python -m pip install --disable-pip-version-check --retries 1 --timeout 25 \
+            --index-url "$index" "${deps[@]}"; then
+            return 0
+        fi
+        echo "Installation failed via $index"
+    done
+    echo "所有 HTTPS 源安装失败，请检查上方 pip 日志"
+    return 1
+)
+install_deps
 python -m unittest -v
 python -c 'from transformers import Qwen2_5_VLForConditionalGeneration, SiglipModel, SiglipProcessor'
 rev=474c7fa9d2cdb4393a1e8683d0783cdb94e73fcd
