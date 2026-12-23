@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -24,7 +25,22 @@ def download(repo, folder, *filters):
     env = dict(os.environ)
     for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
         env.pop(key, None)
-    subprocess.run(command, check=True, env=env, cwd=folder.parent)
+    for attempt in range(3):
+        limited = False
+        with subprocess.Popen(command, env=env, cwd=folder.parent, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              errors="replace") as proc:
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                if "http status code: 429" in line.lower() or "rate limit you" in line.lower():
+                    limited = True
+        if proc.returncode == 0:
+            return
+        if not limited or attempt == 2:
+            raise subprocess.CalledProcessError(proc.returncode, command)
+        delay = (60, 300)[attempt]
+        print(f"HTTP 429: waiting {delay}s before retrying", flush=True)
+        time.sleep(delay)
 
 
 def ready(path):
@@ -152,13 +168,7 @@ def main():
     import itertools
     torch.manual_seed(42)
     name = "Qwen/Qwen2.5-VL-7B-Instruct"
-    print("Loading SigLIP and", name)
-    siglip = model_source(root, "google/siglip-so400m-patch14-384")
-    local_name = model_source(root, name)
-    scorer = SigLipScorer(device="cuda:0",model_path=siglip)
-    proc = AutoProcessor.from_pretrained(local_name,max_pixels=896*896)
-    model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        local_name,torch_dtype=torch.bfloat16,device_map={"":0},attn_implementation="sdpa").eval()
+    model = None
     records = []
     for path, rows in itertools.chain([first],stream):
         frames = None
@@ -171,6 +181,14 @@ def main():
                     raise RuntimeError(f"Invalid checkpoint {dest}")
                 records.append(saved)
                 continue
+            if model is None:
+                print("Loading SigLIP and", name)
+                siglip = model_source(root, "google/siglip-so400m-patch14-384")
+                local_name = model_source(root, name)
+                scorer = SigLipScorer(device="cuda:0",model_path=siglip)
+                proc = AutoProcessor.from_pretrained(local_name,max_pixels=896*896)
+                model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+                    local_name,torch_dtype=torch.bfloat16,device_map={"":0},attn_implementation="sdpa").eval()
             if frames is None:
                 print("Decoding", path.name)
                 frames = decode(path)

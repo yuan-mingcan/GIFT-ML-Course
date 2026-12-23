@@ -45,10 +45,25 @@ class PilotTest(unittest.TestCase):
             torch.cuda.max_memory_allocated.return_value = 0
             modules = {name:MagicMock() for name in ("transformers","siglip","irreplaceability")}
             modules["torch"] = torch
-            with patch.dict("sys.modules",modules),patch.dict("os.environ",GIFT_ROOT=tmp), \
+            with patch.dict("sys.modules",modules),patch.dict("os.environ",GIFT_ROOT=tmp,GIFT_HFD="/unused/hfd.sh"), \
+                 patch.object(ve,"model_source",side_effect=AssertionError("unexpected model load")), \
                  patch("sys.argv",["video_eval.py"]),patch.object(ve,"decode") as decode, \
                  patch.object(ve,"samples",return_value=iter([(root,rows[:3]),(root,rows[3:])])), \
                  patch("shutil.disk_usage",return_value=MagicMock(free=100*1024**3)),patch("builtins.print"):
                 ve.main()
                 decode.assert_not_called()
                 self.assertEqual(json.loads((out/"summary.json").read_text())["n"],6)
+
+    def test_hfd_backoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp)/"mock.sh"
+            script.write_text("echo 'HTTP status code: 429' >&2\nexit 1\n")
+            with patch.dict("os.environ", GIFT_HFD=str(script)), patch("builtins.print"), patch("time.sleep") as pause:
+                with self.assertRaises(ve.subprocess.CalledProcessError):
+                    ve.download("mock", Path(tmp)/"data")
+                self.assertEqual([c.args[0] for c in pause.call_args_list],[60,300])
+                script.write_text("exit 2\n")
+                pause.reset_mock()
+                with self.assertRaises(ve.subprocess.CalledProcessError):
+                    ve.download("mock", Path(tmp)/"data")
+                pause.assert_not_called()
