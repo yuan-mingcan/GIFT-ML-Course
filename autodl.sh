@@ -6,6 +6,13 @@ mkdir -p "$GIFT_ROOT"/{tmp,logs}
 export TMPDIR="$GIFT_ROOT/tmp" HF_HOME="$GIFT_ROOT/hf" PIP_CACHE_DIR="$GIFT_ROOT/pip"
 export HF_HUB_DOWNLOAD_TIMEOUT=120 HF_HUB_ETAG_TIMEOUT=30 HF_HUB_DISABLE_XET=1
 export PYTHONUNBUFFERED=1
+if [[ -n "${GIFT_HFD:-}" ]]; then
+    export GIFT_HFD="$(realpath "$GIFT_HFD")"
+    [[ -s "$GIFT_HFD" ]] || { echo "Missing hfd.sh"; exit 1; }
+    export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
+    export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
+    command -v aria2c || command -v wget
+fi
 exec 9>"$GIFT_ROOT/job.lock"
 flock -n 9 || { echo "已有 GIFT 任务在运行"; exit 1; }
 exec > >(tee -a "$GIFT_ROOT/logs/run.log") 2>&1
@@ -27,7 +34,7 @@ deps=('transformers==4.51.3' 'huggingface-hub>=0.30.2,<1' 'accelerate>=1.6,<2' '
 install_deps() (
     export PIP_CONFIG_FILE=/dev/null
     unset PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_NO_INDEX PIP_TRUSTED_HOST PIP_FIND_LINKS
-    for index in https://pypi.org/simple https://pypi.tuna.tsinghua.edu.cn/simple https://mirrors.aliyun.com/pypi/simple; do
+    for index in https://pypi.tuna.tsinghua.edu.cn/simple https://mirrors.aliyun.com/pypi/simple https://pypi.org/simple; do
         echo "Installing dependencies from $index"
         if python -m pip install --disable-pip-version-check --retries 1 --timeout 25 \
             --index-url "$index" "${deps[@]}"; then

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -14,7 +15,49 @@ METHODS = ("uniform", "gift", "numpy", "time")
 DATASET = "lmms-eval/Video-MME"
 
 
+def download(repo, folder, *filters):
+    folder.mkdir(parents=True, exist_ok=True)
+    tool = "aria2c" if shutil.which("aria2c") else "wget"
+    command = ["bash", os.environ["GIFT_HFD"], repo, *filters,
+               "--local-dir", str(folder.resolve()), "--tool", tool, "-x", "8", "-j", "2"]
+    print("hfd", repo, *filters, tool, flush=True)
+    env = dict(os.environ)
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        env.pop(key, None)
+    subprocess.run(command, check=True, env=env, cwd=folder.parent)
+
+
+def ready(path):
+    return path.is_file() and path.stat().st_size > 0 and not Path(str(path)+".aria2").exists()
+
+
+def model_source(root, repo):
+    if not os.getenv("GIFT_HFD"):
+        return repo
+    folder = root/"models"/repo.split("/")[-1]
+    marker = folder/".complete"
+    if not marker.exists() or not ready(folder/"config.json") or not list(folder.glob("*.safetensors")):
+        download(repo, folder, "--include", "*.json", "*.safetensors", "*.txt",
+                 "*.model", "*.jinja", "*.vocab")
+        weights = list(folder.glob("*.safetensors"))
+        index = folder/"model.safetensors.index.json"
+        if index.exists():
+            weights = [folder/f for f in set(json.loads(index.read_text())["weight_map"].values())]
+        if not weights or not all(ready(p) for p in [*weights,folder/"config.json",folder/"preprocessor_config.json"]):
+            raise RuntimeError(f"Incomplete model in {folder}")
+        marker.touch()
+    return str(folder)
+
+
 def fetch(root, name):
+    if os.getenv("GIFT_HFD"):
+        folder = root/"dataset"
+        path = folder/name
+        if not ready(path):
+            download(DATASET, folder, "--dataset", "--include", name)
+        if not ready(path):
+            raise RuntimeError(f"Incomplete dataset file: {path}")
+        return path
     from huggingface_hub import hf_hub_download
     print("Preparing", name)
     return hf_hub_download(DATASET, name, repo_type="dataset", local_dir=root/"dataset")
@@ -110,10 +153,12 @@ def main():
     torch.manual_seed(42)
     name = "Qwen/Qwen2.5-VL-7B-Instruct"
     print("Loading SigLIP and", name)
-    scorer = SigLipScorer(device="cuda:0",model_path="google/siglip-so400m-patch14-384")
-    proc = AutoProcessor.from_pretrained(name,max_pixels=896*896)
+    siglip = model_source(root, "google/siglip-so400m-patch14-384")
+    local_name = model_source(root, name)
+    scorer = SigLipScorer(device="cuda:0",model_path=siglip)
+    proc = AutoProcessor.from_pretrained(local_name,max_pixels=896*896)
     model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        name,torch_dtype=torch.bfloat16,device_map={"":0},attn_implementation="sdpa").eval()
+        local_name,torch_dtype=torch.bfloat16,device_map={"":0},attn_implementation="sdpa").eval()
     records = []
     for path, rows in itertools.chain([first],stream):
         frames = None

@@ -100,3 +100,13 @@ CUDA_VISIBLE_DEVICES=0 K=8 bash benchmark.sh
 [算法测试](test_selector.py) · [Agent 对话节选与工作摘要](docs/agent-log.md) · [实验工作流](skills/gift-evaluation/SKILL.md)
 
 本项目用于机器学习课程学习与复现，独立实现遵循论文及上游算法定义。官方代码在运行评测时单独下载，版权和许可归原项目所有。
+
+### 可选的 HF-Mirror / hfd 加速
+
+pip 优先使用清华 HTTPS 源，失败后尝试阿里云和 PyPI。PyArrow 由 pip 安装。模型和数据可单独使用 [HF-Mirror 的 hfd](https://hf-mirror.com/)。这是第三方镜像，公开资源无需令牌。按镜像站说明下载并检查 hfd.sh，将其放在数据盘，安装 aria2 和 jq 后执行
+
+```bash
+HF_ENDPOINT=https://hf-mirror.com GIFT_HFD=/root/autodl-tmp/hfd.sh bash autodl.sh
+```
+
+脚本使用 aria2c（缺失时使用 wget），仅按需下载标注和当前视频分包，模型放入 gift-data/models。中断后使用相同命令续跑。该路径与 Hugging Face 默认模型缓存分开，已经缓存模型的用户建议保持原下载方式。只设置 HF_ENDPOINT 时使用 huggingface_hub 通过镜像下载。镜像不影响 GitHub 上游文件下载。
