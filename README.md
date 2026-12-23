@@ -69,6 +69,22 @@ python check_table.py
 python experiment.py
 ```
 
+### AutoDL 单卡试跑（Python 3.12）
+
+在已安装 CUDA 版 torch 和 torchvision 的实例中执行。脚本在数据盘建立独立虚拟环境，复用镜像的 PyTorch。默认只跑第一分包中按文件名排序的两个视频，共六题。首次下载需访问 GitHub、PyPI 和 Hugging Face。数据与模型均放在 /root/autodl-tmp/gift-data。此路径下的结果不随仓库提交。
+
+```bash
+bash autodl.sh
+```
+
+[启动入口](autodl.sh) · [评测实现](video_eval.py) · [Video-MME 数据](https://huggingface.co/datasets/lmms-eval/Video-MME)
+
+使用 PyAV 按时间采样 128 帧，等比例缩小到长边至多 896 像素。均匀采样从该池中等间隔选帧。其余组使用相同 SigLIP 特征与问题选项。官方组调用经 Git 对象哈希校验的上游源码。Qwen2.5-VL-7B 使用 BF16 和 SDPA，固定贪心解码。与原始 lmms-eval 在解码、分辨率和选项提取上存在差异。该路径尚未通过 GPU 实机验证。
+
+中断后重复同一命令。已完成题目按题号保存，默认汇总在 pilot/8/summary.json。修改模型或预处理时请更换 GIFT_ROOT，避免沿用旧结果。试跑成功后可执行 bash autodl.sh --full 评测全部 2700 道题，完整结果单独写入 full/8。完整评测需要更多磁盘与 GPU 时间，不会自动启动。
+
+### 上游 lmms-eval 路径
+
 GPU 评测请使用独立的 Linux Python 3.10 环境，预装与显卡匹配的 PyTorch 和 torchvision。首次需要联网获取官方仓库、模型权重和数据。以下单卡配置尚未在 GPU 上验证，显存和依赖兼容性需通过小样本运行确认。
 
 ```bash
