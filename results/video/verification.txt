@@ -1,0 +1,9 @@
+overall {'uniform': 53.0, 'gift': 57.926, 'numpy': 57.926, 'time': 58.593}
+short {'uniform': 61.222, 'gift': 67.778, 'numpy': 67.778, 'time': 69.111}
+medium {'uniform': 50.889, 'gift': 57.111, 'numpy': 57.111, 'time': 58.0}
+long {'uniform': 46.889, 'gift': 48.889, 'numpy': 48.889, 'time': 48.667}
+gift/numpy identical same_frames 2638
+gift/numpy identical same_answer 2698
+gift uniform gains/losses 348 215 pp 4.925925925925926 95% CI [3.11111111 6.66759259]
+time gift gains/losses 181 163 pp 0.6666666666666666 95% CI [-0.66666667  2.        ]
+Verified 1600 synthetic records.

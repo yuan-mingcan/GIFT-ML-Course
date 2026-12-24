@@ -4,7 +4,7 @@
 
 复现论文为 Junpeng Ma 等人的 [GIFT: Global Irreplaceability Frame Targeting for Efficient Video Understanding](https://arxiv.org/abs/2603.25072)，CVPR 2026，25610–25620 页。[论文 PDF](https://arxiv.org/pdf/2603.25072) · [作者代码](https://github.com/ylnxxts/GIFT/tree/474c7fa9d2cdb4393a1e8683d0783cdb94e73fcd)
 
-本作业已完成选帧算法的独立实现、论文表 1 的数值复核和重复事件合成实验。Video-MME 真实视频问答评测尚未运行，当前执行环境无 NVIDIA GPU。
+已完成 NumPy 独立实现、1,600 条合成实验和 Video-MME 全量无字幕评测。8 帧下，GIFT 的准确率为 57.93%，比均匀采样高 4.93 个百分点。
 
 ## 研究问题与算法
 
@@ -56,7 +56,26 @@ $$
 
 ### 3. Video-MME 无字幕评测
 
-原论文表 2 中，Qwen2.5-VL-7B 在 8 帧下的 Uniform 和 GIFT 准确率分别为 53.6% 和 58.1%。本项目暂未生成这项评测的实测分数。单卡脚本保留官方基线，同时添加 NumPy 复现组与时间距离组，以便单独检查实现差异。
+Qwen2.5-VL-7B-Instruct，128 帧候选池，8 帧输入，900 段视频共 2,700 题。各时长组均为 900 题，所有答案均成功解析。
+
+| 方法 | 总体 (%) | 短 | 中 | 长 |
+|---|---:|---:|---:|---:|
+| Uniform | 53.00 | 61.22 | 50.89 | 46.89 |
+| GIFT 官方选帧器 | 57.93 | 67.78 | 57.11 | 48.89 |
+| GIFT NumPy | 57.93 | 67.78 | 57.11 | 48.89 |
+| GIFT+Time | 58.59 | 69.11 | 58.00 | 48.67 |
+
+原论文表 2 对应的 Uniform 和 GIFT 得分为 53.6% 和 58.1%。本次采用自定义 PyAV 解码及答案解析，GIFT 较原文低 0.17 个百分点。官方与 NumPy 实现在 2,638 题上选帧完全一致，2,698 题上答案一致。
+
+按视频配对重采样 10,000 次（种子 26），GIFT 相对 Uniform 提升 4.93 个百分点，95% 置信区间为 [3.11, 6.67]。时间增强净增 18 题，提升 0.67 个百分点，区间为 [−0.67, 2.00]，尚不足以确认稳定增益。差值从原始计数计算。
+
+[评测汇总](results/video/summary.json) · [逐题配对统计](results/video/paired.csv) · [复核输出](results/video/verification.txt) · [运行环境](results/video/environment.txt)
+
+在项目根目录安装 requirements.txt 后运行 `python verify_results.py`，无需 GPU。paired.csv 中每个匿名视频有三行，方法列以 1 表示答对，0 表示答错。same_frames 和 same_answer 分别表示官方与独立实现的帧序列和答案是否完全相同。
+
+![合成实验中不同帧预算下的事件覆盖率](results/coverage.png)
+
+安装 matplotlib 后运行 `python plot_coverage.py` 可从合成实验汇总表重绘上图。
 
 ## 复现方法
 
@@ -79,7 +98,7 @@ bash autodl.sh
 
 [启动入口](autodl.sh) · [评测实现](video_eval.py) · [Video-MME 数据](https://huggingface.co/datasets/lmms-eval/Video-MME)
 
-使用 PyAV 按时间采样 128 帧，等比例缩小到长边至多 896 像素。均匀采样从该池中等间隔选帧。其余组使用相同 SigLIP 特征与问题选项。官方组调用经 Git 对象哈希校验的上游源码。Qwen2.5-VL-7B 使用 BF16 和 SDPA，固定贪心解码。与原始 lmms-eval 在解码、分辨率和选项提取上存在差异。该路径尚未通过 GPU 实机验证。
+使用 PyAV 按时间采样 128 帧，等比例缩小到长边至多 896 像素。均匀采样从该池中等间隔选帧。其余组使用相同 SigLIP 特征与问题选项。官方组调用经 Git 对象哈希校验的上游源码。Qwen2.5-VL-7B 使用 BF16 和 SDPA，固定贪心解码。与原始 lmms-eval 在解码、分辨率和选项提取上存在差异。本次全量评测在 RTX PRO 6000 Blackwell 上完成。
 
 中断后重复同一命令。已完成题目按题号保存，默认汇总在 pilot/serial-v1/8/summary.json。修改模型或预处理时请更换 GIFT_ROOT，避免沿用旧结果。试跑成功后可执行 bash autodl.sh --full 评测全部 2700 道题，完整结果单独写入 full/serial-v1/8。完整评测需要更多磁盘与 GPU 时间，不会自动启动。
 
@@ -113,7 +132,7 @@ HF_ENDPOINT=https://hf-mirror.com GIFT_HFD=/root/autodl-tmp/hfd.sh bash autodl.s
 
 ### 8 帧课程评测与性能核对
 
-等待旧版试跑结束后，在同一终端更新并运行。沿用原来的 GIFT_ROOT、HF_ENDPOINT 和 GIFT_HFD，以复用数据与模型。
+试跑成功后执行全量评测，沿用原有数据和模型目录。
 
 ```bash
 git pull --ff-only

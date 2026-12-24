@@ -1,0 +1,13 @@
+Python: 3.12.3 | packaged by Anaconda, Inc. | (main, May  6 2024, 19:46:43) [GCC 11.2.0]
+accelerate                     1.16.0
+av                             19.1.0
+huggingface_hub                0.36.2
+numpy                          2.2.6
+pillow                         12.2.0
+protobuf                       7.36.1
+pyarrow                        27.0.0
+safetensors                    0.8.0
+sentencepiece                  0.2.3
+torch                          2.12.1+cu130
+torchvision                    0.27.1+cu130
+transformers                   4.51.3
